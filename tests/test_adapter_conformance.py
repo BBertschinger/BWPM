@@ -176,3 +176,63 @@ def test_estimate_and_errors() -> None:
     wrong = adapter.Port(0.0, -1, 1.0, LAMBDA_UM, 32, 32, STEP, STEP)
     with pytest.raises(ValueError):
         adapter.apply(handle, adapter.PortField(wrong, np.zeros((32, 32, 2), complex)))
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_apply_many_against_transfer_matrix(backend: str) -> None:
+    # several incident fields on one prepared structure, one solver for all of them
+    handle = adapter.prepare(_structure(STACK), [LAMBDA_UM])
+    port = adapter.front_port(handle, LAMBDA_UM)
+    cases = [((0, 0), (1.0, 0.0)), ((1, 0), (0.6 + 0.2j, -0.3 + 0.5j)), ((-1, 1), (0.0, 1.0))]
+    outs = adapter.apply_many(
+        handle, [adapter.plane_wave(port, mx, my, e0) for (mx, my), e0 in cases], 30, backend
+    )
+    assert len(outs) == len(cases)
+    for ((mx, my), e0), out in zip(cases, outs, strict=True):
+        kx, ky = 2 * np.pi * mx / (32 * STEP), 2 * np.pi * my / (32 * STEP)
+        kp2 = kx * kx + ky * ky
+        s_dir = np.array([-ky, kx]) / np.sqrt(kp2) if kp2 else np.array([0.0, 1.0])
+        p_dir = np.array([kx, ky]) / np.sqrt(kp2) if kp2 else np.array([1.0, 0.0])
+        e = np.array(e0)
+        r_s, t_s = _transfer(STACK, 1.0, kp2, "s")
+        r_p, t_p = _transfer(STACK, 1.0, kp2, "p")
+        expected_r = r_s * (e @ s_dir) * s_dir + r_p * (e @ p_dir) * p_dir
+        expected_t = t_s * (e @ s_dir) * s_dir + t_p * (e @ p_dir) * p_dir
+        assert out["front"].port.direction == -1 and out["back"].port.direction == 1
+        assert np.max(np.abs(out["front"].field[16, 16] - expected_r)) < 1e-12
+        assert np.max(np.abs(out["back"].field[16, 16] - expected_t)) < 1e-12
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_apply_many_equals_apply(backend: str) -> None:
+    # reusing the solver leaves no state behind: any order gives the single-call fields
+    media = [1.0 + 0j] * 2 + [1.5 + 0j] * 5 + [SILVER] * 1 + [2.1 + 0.05j] * 7 + [1.0 + 0j] * 3
+    handle = adapter.prepare(_structure(media), [LAMBDA_UM])
+    port = adapter.front_port(handle, LAMBDA_UM)
+    rng = np.random.default_rng(7)
+    beam = rng.normal(size=(32, 32, 2)) + 1j * rng.normal(size=(32, 32, 2))
+    incidents = [
+        adapter.plane_wave(port, 1, 1, (0.4, 0.7j)),
+        adapter.PortField(port, beam),
+        adapter.plane_wave(port, 0, -1, (1.0, 0.0)),
+    ]
+    single = [adapter.apply(handle, inc, 5, backend) for inc in incidents]
+    tolerance = 0.0 if backend != "cuda" else 1e-10
+    for order in ([0, 1, 2], [2, 1, 0]):
+        many = adapter.apply_many(handle, [incidents[i] for i in order], 5, backend)
+        for i, out in zip(order, many, strict=True):
+            for key in ("front", "back"):
+                assert out[key].port == single[i][key].port
+                assert np.max(np.abs(out[key].field - single[i][key].field)) <= tolerance
+
+
+def test_apply_many_errors() -> None:
+    handle = adapter.prepare(_structure(STACK), [LAMBDA_UM, 1.2])
+    assert adapter.apply_many(handle, []) == []
+    a = adapter.plane_wave(adapter.front_port(handle, LAMBDA_UM), 0, 0, (1.0, 0.0))
+    b = adapter.plane_wave(adapter.front_port(handle, 1.2), 0, 0, (1.0, 0.0))
+    with pytest.raises(ValueError):
+        adapter.apply_many(handle, [a, b])  # one wavelength per call
+    wrong = adapter.Port(0.0, -1, 1.0, LAMBDA_UM, 32, 32, STEP, STEP)
+    with pytest.raises(ValueError):
+        adapter.apply_many(handle, [a, adapter.PortField(wrong, np.zeros((32, 32, 2), complex))])

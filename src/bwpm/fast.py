@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -172,8 +173,25 @@ def run_3d(
     device: int = 0,
 ) -> Result3D:
     """3D run with the core, else with the reference (`Bidirectional3D.run`)."""
+    return run_3d_many(solver, [field], iterations, keep, threads, backend, device)[0]
+
+
+def run_3d_many(
+    solver: Bidirectional3D,
+    fields: Sequence[ComplexArray],
+    iterations: int = 1,
+    keep: tuple[int, ...] = (),
+    threads: int | None = None,
+    backend: str = "auto",
+    device: int = 0,
+) -> list[Result3D]:
+    """Several 3D runs through the same structure: the core (CPU or CUDA solver, with its FFT
+    plans, interface tables and uploaded labels) is built once and run once per field (each run
+    starts from the field alone, as `run_3d`). Without the core: the reference, field by field."""
     if _core is None:
-        return solver.run(field, iterations, keep)
+        return [solver.run(f, iterations, keep) for f in fields]
+    if not fields:
+        return []
     g = solver.grid
     fluctuation = None
     if solver.fluctuation is not None:
@@ -194,7 +212,10 @@ def run_3d(
         complex(solver.index_before),
         solver.mask,
     )
-    out = core.run(np.asarray(field), iterations, list(keep))
+    return [_result_3d(core.run(np.asarray(f), iterations, list(keep)), keep) for f in fields]
+
+
+def _result_3d(out: Any, keep: tuple[int, ...]) -> Result3D:
     zero = np.zeros_like(out["transmitted"])
     planes = {p: (out["forward"].get(p, zero), out["backward"].get(p, zero)) for p in keep}
     return Result3D(out["transmitted"], out["reflected"], planes, int(out["stored_values"]))
@@ -206,5 +227,6 @@ __all__ = [
     "reflection_matrix",
     "run_2d",
     "run_3d",
+    "run_3d_many",
     "transmission_matrix",
 ]

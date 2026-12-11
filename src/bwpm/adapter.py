@@ -8,6 +8,8 @@ docs/b4-entwurf.md, section 4:
   handle (no computation yet).
 - `apply(handle, port_field, ...)`: field incident on the front port (+z) -> reflected field at
   the front port (−z) and transmitted field at the back port (+z).
+- `apply_many(handle, port_fields, ...)`: the same for several fields at one wavelength, with one
+  solver set-up for all of them.
 - `estimate(handle, iterations, backend)`: run time and memory from the measurements of B3/B4d.
 - `port_power(port_field)`: Poynting flux through a port (3D), the basis of the power
   normalisation against Raytatouille (Fieldtracing ADR 0004).
@@ -20,6 +22,7 @@ x_m = (m − nx//2)·dx, y_n = (n − ny//2)·dy; spectra are referred to (0, 0)
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -241,6 +244,53 @@ def apply(
     }
 
 
+def apply_many(
+    handle: Handle,
+    incidents: Sequence[PortField],
+    iterations: int = 3,
+    backend: str = "auto",
+) -> list[dict[str, PortField]]:
+    """Propagate several fields incident on the front port at one wavelength.
+
+    The same as `apply` for each field, but the solver of the core (CPU or CUDA: FFT plans,
+    interface tables, labels on the device) is built once for all of them, which saves its set-up
+    time per field, e.g. for the plane waves of a Köhler illumination and both polarisations.
+
+    Args:
+        handle: from `prepare`.
+        incidents: fields at the front port, direction +1, all at the same prepared wavelength.
+        iterations, backend: as in `apply`.
+
+    Returns:
+        One {"front": reflected (direction −1), "back": transmitted (direction +1)} per field,
+        in the order of `incidents`.
+    """
+    if not incidents:
+        return []
+    s = handle.structure
+    wavelength = incidents[0].port.wavelength_um
+    for incident in incidents:
+        p = incident.port
+        on_front = abs(p.z - s.z0) <= 1e-15 and complex(p.index) == complex(s.index_before)
+        if p.direction != 1 or not on_front:
+            raise ValueError("incident fields must be on the front port, direction +1")
+        if (p.nx, p.ny, p.dx, p.dy) != (s.nx, s.ny, s.dx, s.dy):
+            raise ValueError("port grid differs from the structure grid")
+        if p.wavelength_um != wavelength:
+            raise ValueError("all incident fields of one call must have the same wavelength")
+    solver = _solver(handle, wavelength)
+    fields = [np.asarray(incident.field) for incident in incidents]
+    if backend == "python" or (backend == "auto" and not fast.CORE_AVAILABLE):
+        results = [solver.run(f, iterations) for f in fields]
+    else:
+        results = fast.run_3d_many(solver, fields, iterations, backend=backend)
+    front, back = front_port(handle, wavelength, -1), back_port(handle, wavelength)
+    return [
+        {"front": PortField(front, r.reflected), "back": PortField(back, r.transmitted)}
+        for r in results
+    ]
+
+
 def estimate(handle: Handle, iterations: int = 3, backend: str = "auto") -> dict[str, float]:
     """Run time (s) and peak memory (bytes) from the measured models (B3, B4d)."""
     s = handle.structure
@@ -300,6 +350,7 @@ __all__ = [
     "PortField",
     "Structure",
     "apply",
+    "apply_many",
     "back_port",
     "describe",
     "estimate",

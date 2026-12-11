@@ -6,6 +6,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 
 ### Hinzugefügt
 
+- `adapter.apply_many` und `fast.run_3d_many`: mehrere Eingangsfelder einer Wellenlänge mit einem
+  Löser (CPU oder CUDA), der Aufbau des Lösers (FFT-Pläne, Grenzflächentabellen, Kennungsfeld auf
+  der GPU) entfällt ab dem zweiten Feld; K16 erweitert.
 - Projektgerüst: Regeln für Agenten, Plan (`docs/roadmap.md`), Konventionen wie Raytatouille,
   Quellen, Testfälle, CI (ruff, mypy, pytest unter Linux und Windows).
 - Spezifikation B0 (`docs/spezifikation.md`): Formeln von FPWPM und BWPM aus wende2023 in den

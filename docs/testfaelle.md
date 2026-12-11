@@ -14,7 +14,7 @@ Status: ✅ umgesetzt und grün, ◐ teilweise, ○ offen.
 | K13 | C++-Kern: Grenzflächenmatrizen (`bwpm._core`) | Sollwertdatei `interface_matrices`; Python-Referenz auf einem FFT-Gitter mit k⊥ = 0, streifend, evaneszent | Dateitoleranz bzw. < 1e−13 | B4b | ✅ | `test_core_interface.py` |
 | K14 | C++-Kern: FPWPM/BWPM in 2D und 3D (`bwpm._core.Solver`, `bwpm.fast.run_2d/run_3d`) | alle Sollwertdateien unter `reference/`; Python-Referenz auf zufälligen 3D-Volumina (vier Materialien inkl. Silber, mit und ohne Maske, dx ≠ dy) | Dateitoleranz bzw. < 1e−12 des Eingangs; gespeicherte Reflexwerte gleich; Threads ändern nichts | B4c, B7b | ✅ (B7b: δn, K18 Punkt 7) | `test_core_solver.py` |
 | K15 | CUDA-Kern (`bwpm._core.CudaSolver`, `backend="cuda"`) | alle Sollwertdateien; CPU-Kern auf zufälligen 3D-Volumina | rel 1e−10, abs 1e−11 des Maximums; CUDA gegen CPU ≈ 1e−16 | B4d, B7b | ✅ (Server, 2026-11-06; B7b mit δn auf RTX 2080, 2026-11-19) | `test_core_cuda.py` |
-| K16 | Fusion-Adapter, Konformität (`bwpm.adapter`) | Transfer-Matrix (s, p getrennt) und Airy; Energieerhaltung; Reziprozität der Transmission; Determinismus; Verschiebung am zentrierten Port | < 1e−12 (CUDA 1e−10 beim Determinismus), für jedes verfügbare Backend | B4e | ✅ | `test_adapter_conformance.py` |
+| K16 | Fusion-Adapter, Konformität (`bwpm.adapter`) | Transfer-Matrix (s, p getrennt) und Airy; Energieerhaltung; Reziprozität der Transmission; Determinismus; Verschiebung am zentrierten Port; `apply_many` gleich `apply` | < 1e−12 (CUDA 1e−10 beim Determinismus), für jedes verfügbare Backend | B4e | ✅ | `test_adapter_conformance.py` |
 | K7 | Randzone der absorbierenden Maske | gleiche Rechnung im vierfach breiten Fenster ohne Maske | Fehler im Inneren < 1e−5 bei Randzone ≥ 20 λ, Ordnung 8 | B1 | ✅ | `test_boundary_and_wedge.py` |
 | K8 | gekippter Glaskeil (Flächenwinkel 0–60°) | Snellius und Fresnel an der gekippten Fläche | Richtung < 0,02° bis 45°; Leistung weicht bis 7 % ab (Grenze des Verfahrens); R folgt in B2 | B1 | ✅ | `test_boundary_and_wedge.py` |
 | K5 | Parabolspiegel (Silber) | Brennweite f′ (Parabel ohne Aberration) | Fokus 49,87 µm vom Scheitel bei f′ = 50 µm (wende2023: 49,85 µm), stabil bei Verfeinerung | B2 | ✅ (slow) | `test_mirror.py` |
@@ -643,6 +643,12 @@ Für jedes verfügbare Backend (Python-Referenz, CPU-Kern, CUDA) über die Adapt
   CUDA in 10⁻¹⁰); andere Struktur → anderer Hash.
 - Port-Konvention: Verschiebung des Eingangs um ganze Pixel verschiebt den Ausgang gleich
   (< 10⁻¹³) – kein Bezug auf den Fensterrand.
+- Mehrere Eingänge (`apply_many`, ein Löser für alle Felder einer Wellenlänge): jede ebene Welle
+  gegen die Transfer-Matrix auf < 10⁻¹²; gleiche Felder wie einzelne `apply`-Aufrufe in beliebiger
+  Reihenfolge (Python und CPU bitgleich, CUDA in 10⁻¹⁰), also kein Zustand zwischen den Läufen;
+  verschiedene Wellenlängen in einem Aufruf werden abgewiesen. Gemessen (RTX 3080, Gitter
+  744 × 16 × 2526): Aufbau des CUDA-Lösers 0,9 s je Aufruf neben 1,3–2,2 s Rechnung, er entfällt
+  ab dem zweiten Feld.
 
 Offen als Querprobe des Fusionsplans: derselbe Schichtstapel mit FourierGrating, sobald dessen
 Adapter existiert.
